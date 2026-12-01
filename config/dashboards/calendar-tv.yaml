@@ -1,0 +1,16 @@
+title: Calendar TV
+views:
+  - title: Today
+    path: today
+    panel: true
+    theme: default
+    cards:
+      - type: vertical-stack
+        cards:
+          - type: markdown
+            content: >
+              # {{ now().strftime('%A %-d %B') }} · {{ now().strftime('%H:%M') }}
+          - type: calendar
+            initial_view: listWeek
+            entities:
+              - calendar.google   # change to your calendar entity

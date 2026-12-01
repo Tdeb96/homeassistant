@@ -1,0 +1,9 @@
+config/.storage/
+config/secrets.yaml
+config/*.db*
+config/*.log*
+config/.cloud/
+config/.HA_VERSION
+config/deps/
+config/tts/
+config/blueprints/
