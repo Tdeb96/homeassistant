@@ -7,3 +7,4 @@ config/.HA_VERSION
 config/deps/
 config/tts/
 config/blueprints/
+acme/

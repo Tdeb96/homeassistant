@@ -6,6 +6,7 @@ services:
       - ./config:/config
       - /etc/localtime:/etc/localtime:ro
       - /run/dbus:/run/dbus:ro
+      - ./acme:/ssl:ro
     environment:
       - TZ=Europe/Oslo
     network_mode: host   # needed for Chromecast/Bravia discovery
