@@ -7,8 +7,11 @@ views:
       - type: custom:calendar-tv-card
         weather: weather.turbinveien
         location: Turbinveien
+        latitude: 59.9227
+        longitude: 10.7517
         hours: 12
         days: 5
+        training: calendar.training
         calendars:
           - entity: calendar.google
             name: Thijs
@@ -16,6 +19,3 @@ views:
           - entity: calendar.thijs_en_iris
             name: Thijs & Iris
             color: "#FF7EB6"
-          - entity: calendar.training
-            name: Training
-            color: "#4ADE80"

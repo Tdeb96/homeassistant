@@ -8,6 +8,9 @@
  *   location: Turbinveien
  *   hours: 12
  *   days: 5
+ *   latitude: 59.9227        # for sunrise/sunset
+ *   longitude: 10.7517
+ *   training: calendar.training   # shown as its own 7-day strip
  *   calendars:
  *     - entity: calendar.google
  *       name: Thijs
@@ -39,6 +42,50 @@ const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// Sunrise/sunset (NOAA-style sunrise equation). Returns {rise, set} as Date or null (polar day/night).
+function sunTimes(day, lat, lon) {
+  const rad = Math.PI / 180;
+  const noon = Date.UTC(day.getFullYear(), day.getMonth(), day.getDate(), 12);
+  const n = Math.round(noon / 864e5 + 2440587.5 - 2451545 + 0.0008);
+  const Js = n - lon / 360;
+  const M = (357.5291 + 0.98560028 * Js) % 360;
+  const C = 1.9148 * Math.sin(M * rad) + 0.02 * Math.sin(2 * M * rad) + 0.0003 * Math.sin(3 * M * rad);
+  const L = (M + C + 180 + 102.9372) % 360;
+  const Jt = 2451545 + Js + 0.0053 * Math.sin(M * rad) - 0.0069 * Math.sin(2 * L * rad);
+  const dec = Math.asin(Math.sin(L * rad) * Math.sin(23.4397 * rad));
+  const cosW = (Math.sin(-0.833 * rad) - Math.sin(lat * rad) * Math.sin(dec)) / (Math.cos(lat * rad) * Math.cos(dec));
+  if (cosW < -1 || cosW > 1) return null;
+  const w = Math.acos(cosW) / rad;
+  const toDate = (J) => new Date((J - 2440587.5) * 864e5);
+  return { rise: toDate(Jt - w / 360), set: toDate(Jt + w / 360) };
+}
+
+// intervals.icu titles look like "VirtualBike: 1h5m Sweet spot 3x10" or "WeightTraining: Gym A".
+const SPORT = [
+  [/weight|strength|gym/i, "mdi:dumbbell", "Strength"],
+  [/virtual.*(bike|ride)/i, "mdi:bike-fast", "Indoor ride"],
+  [/bike|ride|cycl/i, "mdi:bike", "Ride"],
+  [/run/i, "mdi:run", "Run"],
+  [/swim/i, "mdi:swim", "Swim"],
+  [/walk|hike/i, "mdi:hiking", "Walk"],
+  [/yoga|mobility|stretch/i, "mdi:yoga", "Mobility"],
+  [/ski/i, "mdi:ski-cross-country", "Ski"],
+  [/row/i, "mdi:rowing", "Row"],
+];
+function parseWorkout(title) {
+  const m = /^([A-Za-z]+):\s*(.*)$/.exec(title || "");
+  const type = m ? m[1] : "";
+  let rest = m ? m[2] : title || "";
+  const dm = /^((?:\d+h)?(?:\d+m)?)\s+(.*)$/.exec(rest);
+  let dur = "";
+  if (dm && dm[1]) {
+    dur = dm[1].replace(/h(?=\d)/, "h ");
+    rest = dm[2];
+  }
+  const s = SPORT.find(([re]) => re.test(type || rest)) || [null, "mdi:heart-pulse", type || "Workout"];
+  return { icon: s[1], sport: s[2], name: rest || s[2], dur };
+}
 
 function parseWhen(w) {
   if (w.dateTime) return { date: new Date(w.dateTime), allDay: false };
@@ -98,6 +145,11 @@ class CalendarTvCard extends HTMLElement {
         <section class="left">
           <div class="clock"><span class="time"></span></div>
           <div class="date"></div>
+          <div class="sun">
+            <span><ha-icon icon="mdi:weather-sunset-up"></ha-icon><b class="sunrise"></b></span>
+            <span><ha-icon icon="mdi:weather-sunset-down"></ha-icon><b class="sunset"></b></span>
+            <span class="daylen"></span>
+          </div>
           <div class="now">
             <ha-icon class="now-icon"></ha-icon>
             <div class="now-text">
@@ -115,6 +167,10 @@ class CalendarTvCard extends HTMLElement {
             <span class="legend"></span>
           </div>
           <div class="agenda"></div>
+          <div class="training-wrap">
+            <div class="training-head"><span>Training</span><span class="training-sum"></span></div>
+            <div class="training"></div>
+          </div>
         </section>
       </div>`;
     this.$ = (sel) => root.querySelector(sel);
@@ -135,9 +191,25 @@ class CalendarTvCard extends HTMLElement {
         this._lastDay = k;
         this._loadEvents();
       }
+      this._renderSun(now);
       this._renderAgenda();
+      this._renderTraining();
       this._renderHours();
     }
+  }
+
+  _renderSun(now) {
+    const lat = this._config.latitude ?? this._hass.config?.latitude;
+    const lon = this._config.longitude ?? this._hass.config?.longitude;
+    const el = this.$(".sun");
+    if (lat == null || lon == null) return (el.style.display = "none");
+    const t = sunTimes(now, lat, lon);
+    if (!t) return (el.style.display = "none");
+    el.style.display = "";
+    this.$(".sunrise").textContent = hhmm(t.rise);
+    this.$(".sunset").textContent = hhmm(t.set);
+    const mins = Math.round((t.set - t.rise) / 6e4);
+    this.$(".daylen").textContent = `${Math.floor(mins / 60)}h ${pad(mins % 60)}m daylight`;
   }
 
   /* ---------- weather ---------- */
@@ -241,14 +313,16 @@ class CalendarTvCard extends HTMLElement {
   /* ---------- calendar ---------- */
 
   async _loadEvents() {
-    if (!this._hass || !this._config.calendars.length) return;
+    if (!this._hass) return;
     const start = new Date();
     start.setHours(0, 0, 0, 0);
     const end = new Date(start);
     end.setDate(end.getDate() + this._config.days);
     const q = `start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`;
+    const cals = [...this._config.calendars];
+    if (this._config.training) cals.push({ entity: this._config.training, _training: true });
     const results = await Promise.all(
-      this._config.calendars.map((c, i) =>
+      cals.map((c, i) =>
         this._hass
           .callApi("GET", `calendars/${c.entity}?${q}`)
           .then((evs) => evs.map((e) => ({ ...e, _cal: i })))
@@ -261,9 +335,10 @@ class CalendarTvCard extends HTMLElement {
     this._events = results.flat().map((e) => {
       const s = parseWhen(e.start);
       const en = parseWhen(e.end);
-      return { title: e.summary, location: e.location, start: s.date, end: en.date, allDay: s.allDay, cal: e._cal };
+      return { title: e.summary, location: e.location, start: s.date, end: en.date, allDay: s.allDay, cal: e._cal, training: !!cals[e._cal]._training };
     });
     this._renderAgenda();
+    this._renderTraining();
   }
 
   _renderAgenda() {
@@ -278,6 +353,7 @@ class CalendarTvCard extends HTMLElement {
       const d1 = new Date(d0);
       d1.setDate(d1.getDate() + 1);
       const evs = this._events
+        .filter((e) => !e.training)
         .filter((e) => e.start < d1 && e.end > d0 && !(i === 0 && !e.allDay && e.end <= now))
         .sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start) || a.title.localeCompare(b.title));
       days.push({ d0, d1, i, evs });
@@ -321,6 +397,39 @@ class CalendarTvCard extends HTMLElement {
   }
 }
 
+CalendarTvCard.prototype._renderTraining = function () {
+  if (!this.$) return;
+  const wrap = this.$(".training-wrap");
+  if (!this._config.training) return (wrap.style.display = "none");
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const all = this._events.filter((e) => e.training);
+  let count = 0;
+  this.$(".training").innerHTML = Array.from({ length: 7 }, (_, i) => {
+    const d0 = new Date(today);
+    d0.setDate(d0.getDate() + i);
+    const d1 = new Date(d0);
+    d1.setDate(d1.getDate() + 1);
+    const ws = all.filter((e) => e.start < d1 && e.end > d0).map((e) => parseWorkout(e.title));
+    count += ws.length;
+    const day = i === 0 ? "Today" : d0.toLocaleDateString("en-GB", { weekday: "short" });
+    const body = ws.length
+      ? ws
+          .map(
+            (w) => `
+          <div class="wo">
+            <ha-icon icon="${w.icon}"></ha-icon>
+            <div class="wo-name">${esc(w.name)}</div>
+            ${w.dur ? `<div class="wo-dur">${esc(w.dur)}</div>` : ""}
+          </div>`
+          )
+          .join("")
+      : `<div class="rest">Rest</div>`;
+    return `<div class="tday ${i === 0 ? "today" : ""} ${ws.length ? "" : "off"}"><div class="tday-name">${day}</div>${body}</div>`;
+  }).join("");
+  this.$(".training-sum").textContent = count ? `${count} session${count > 1 ? "s" : ""} in 7 days` : "";
+};
+
 const STYLE = `
   :host { display:block; height:100vh; }
   * { box-sizing:border-box; }
@@ -340,7 +449,12 @@ const STYLE = `
   .clock { line-height:0.9; }
   .time { font-size: clamp(64px, 11.5vw, 260px); font-weight:200; letter-spacing:-0.04em; }
   .date { margin-top:1.2vh; font-size: clamp(18px, 2vw, 44px); font-weight:400; color:var(--muted); }
-  .now { margin-top:4.5vh; display:flex; align-items:center; gap:1.6vw; }
+  .sun { margin-top:1.4vh; display:flex; align-items:center; gap:1.6vw; font-size: clamp(13px, 1.1vw, 24px); color:var(--muted); }
+  .sun span { display:inline-flex; align-items:center; gap:0.45vw; }
+  .sun ha-icon { --mdc-icon-size: clamp(18px, 1.5vw, 32px); color:#F5B86B; }
+  .sun b { color:var(--fg); font-weight:500; }
+  .daylen { color:var(--faint); }
+  .now { margin-top:4vh; display:flex; align-items:center; gap:1.6vw; }
   .now-icon { --mdc-icon-size: clamp(56px, 6.4vw, 140px); color:var(--accent); }
   .now-temp { font-size: clamp(40px, 4.8vw, 110px); font-weight:300; line-height:1; letter-spacing:-0.02em; }
   .now-cond { margin-top:0.6vh; font-size: clamp(15px, 1.35vw, 30px); color:var(--fg); }
@@ -358,7 +472,7 @@ const STYLE = `
   .h-time { font-size: clamp(11px, 0.9vw, 20px); color:var(--muted); }
   .hour ha-icon { --mdc-icon-size: clamp(18px, 1.7vw, 38px); color:#C9D3E3; }
   .h-temp { font-size: clamp(13px, 1.1vw, 24px); font-weight:500; }
-  .bar-wrap { height: 7vh; width:38%; display:flex; align-items:flex-end; border-bottom:1px solid var(--line); }
+  .bar-wrap { height: 12vh; width:38%; display:flex; align-items:flex-end; border-bottom:1px solid var(--line); }
   .bar { width:100%; border-radius:4px 4px 1px 1px; }
   .bar.rain { background: linear-gradient(180deg, #7DB6FF, var(--rain)); }
   .bar.snow { background: linear-gradient(180deg, #FFFFFF, var(--snow)); }
@@ -385,7 +499,7 @@ const STYLE = `
   .day.today .day-name { color:var(--accent); }
   .day-date { font-size: clamp(12px, 0.95vw, 20px); color:var(--faint); }
   .ev {
-    display:grid; grid-template-columns: 7.2vw 1fr auto; align-items:center; column-gap:1.2vw;
+    display:grid; grid-template-columns: 5.4vw 1fr auto; align-items:center; column-gap:1.2vw;
     padding:1vh 1vw 1vh 1.4vw; margin:0.5vh 0; border-radius:12px; position:relative;
   }
   .ev::before { content:""; position:absolute; left:0; top:22%; bottom:22%; width:4px; border-radius:2px; background:var(--c); }
@@ -397,6 +511,24 @@ const STYLE = `
   .ev-loc { font-size: clamp(11px, 0.85vw, 18px); color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:0.2vh; }
   .ev-now { font-size: clamp(10px, 0.75vw, 16px); text-transform:uppercase; letter-spacing:0.12em; color:var(--accent);
     border:1px solid rgba(127,178,255,0.5); border-radius:999px; padding:0.3vh 0.7vw; }
+  .training-wrap { margin-top:1.2vh; padding-top:1.8vh; border-top:1px solid var(--line); }
+  .training-head { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:1.2vh;
+    font-size: clamp(12px, 0.95vw, 20px); text-transform:uppercase; letter-spacing:0.14em; color:var(--muted); }
+  .training-sum { text-transform:none; letter-spacing:0; color:var(--faint); }
+  .training { display:grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap:0.6vw; }
+  .tday { border-radius:14px; padding:1.2vh 0.6vw 1.3vh; background:rgba(74,222,128,0.07); border:1px solid rgba(74,222,128,0.16);
+    display:flex; flex-direction:column; align-items:center; text-align:center; gap:0.5vh; min-width:0; }
+  .tday.off { background:transparent; border-color:var(--line); }
+  .tday.today { border-color:rgba(127,178,255,0.65); box-shadow: inset 0 0 0 1px rgba(127,178,255,0.25); }
+  .tday-name { font-size: clamp(11px, 0.85vw, 18px); color:var(--muted); text-transform:uppercase; letter-spacing:0.08em; }
+  .tday.today .tday-name { color:var(--accent); font-weight:600; }
+  .wo { display:flex; flex-direction:column; align-items:center; gap:0.3vh; min-width:0; width:100%; }
+  .wo + .wo { margin-top:0.6vh; padding-top:0.6vh; border-top:1px solid rgba(255,255,255,0.06); }
+  .wo ha-icon { --mdc-icon-size: clamp(20px, 1.8vw, 40px); color:#4ADE80; }
+  .wo-name { font-size: clamp(11px, 0.85vw, 18px); line-height:1.2; width:100%;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .wo-dur { font-size: clamp(11px, 0.85vw, 18px); color:#4ADE80; font-weight:600; }
+  .rest { margin:auto 0; font-size: clamp(11px, 0.85vw, 18px); color:var(--faint); }
   .empty { color:var(--faint); font-size: clamp(13px, 1vw, 22px); padding:0.6vh 1vw 0.8vh; }
 `;
 
