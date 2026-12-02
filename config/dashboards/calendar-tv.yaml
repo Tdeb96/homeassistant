@@ -3,16 +3,19 @@ views:
   - title: Today
     path: today
     panel: true
-    theme: default
     cards:
-      - type: vertical-stack
-        cards:
-          - type: markdown
-            content: >
-              # {{ now().strftime('%A %-d %B') }} · {{ now().strftime('%H:%M') }}
-          - type: calendar
-            initial_view: listWeek
-            entities:
-              - calendar.google
-              - calendar.thijs_en_iris
-              - calendar.training
+      - type: custom:calendar-tv-card
+        weather: weather.turbinveien
+        location: Turbinveien
+        hours: 12
+        days: 5
+        calendars:
+          - entity: calendar.google
+            name: Thijs
+            color: "#5B9DFF"
+          - entity: calendar.thijs_en_iris
+            name: Thijs & Iris
+            color: "#FF7EB6"
+          - entity: calendar.training
+            name: Training
+            color: "#4ADE80"
