@@ -13,4 +13,5 @@ views:
           - type: calendar
             initial_view: listWeek
             entities:
-              - calendar.google   # change to your calendar entity
+              - calendar.google
+              - calendar.thijs_en_iris
