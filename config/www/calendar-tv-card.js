@@ -73,6 +73,72 @@ const SPORT = [
   [/ski/i, "mdi:ski-cross-country", "Ski"],
   [/row/i, "mdi:rowing", "Row"],
 ];
+// Expected intensity, 1 (easy) .. 5 (max). Uses workout type keywords, gym RPE, or training load per hour.
+const LEVELS = [
+  null,
+  { name: "Recovery", color: "#60A5FA" },
+  { name: "Endurance", color: "#4ADE80" },
+  { name: "Tempo", color: "#FACC15" },
+  { name: "Threshold", color: "#FB923C" },
+  { name: "Max", color: "#F87171" },
+];
+function intensity(title, desc, minutes) {
+  const t = `${title}`.toLowerCase();
+  const d = `${desc || ""}`;
+  const rpe = /RPE\s*(\d+(?:\.\d)?)/i.exec(d);
+  const load = /(\d+)\s*training load/i.exec(d);
+  if (/weight|strength|gym/.test(t)) {
+    if (rpe) {
+      const r = +rpe[1];
+      return { level: r >= 9 ? 5 : r >= 8 ? 4 : r >= 6 ? 3 : 2, label: `RPE ${rpe[1]}` };
+    }
+    return { level: 3, label: "Strength" };
+  }
+  const kw = [
+    [/ramp|ftp test|\btest\b/, 5, "Max test"],
+    [/vo2|anaerob|sprint|max/, 5, "VO2 max"],
+    [/threshold|over.?under|\bz4\b/, 4, "Threshold"],
+    [/sweet ?spot/, 4, "Sweet spot"],
+    [/tempo|\bz3\b/, 3, "Tempo"],
+    [/endurance|\bz2\b|easy|long/, 2, "Endurance"],
+    [/recovery|\bz1\b|spin/, 1, "Recovery"],
+  ].find(([re]) => re.test(t));
+  if (kw) return { level: kw[1], label: kw[2] };
+  if (load && minutes) {
+    const IF = Math.sqrt(+load[1] / ((minutes / 60) * 100));
+    const level = IF < 0.6 ? 1 : IF < 0.75 ? 2 : IF < 0.83 ? 3 : IF < 0.92 ? 4 : 5;
+    return { level, label: LEVELS[level].name };
+  }
+  return { level: 2, label: "Workout" };
+}
+
+function notesHtml(desc) {
+  const lines = `${desc || ""}`.replace(/\\n/g, "\n").split(/\n/);
+  let html = "";
+  let list = false;
+  const close = () => {
+    if (list) html += "</ul>";
+    list = false;
+  };
+  lines.forEach((raw, i) => {
+    const l = raw.trim();
+    if (!l) return close();
+    if (/^(-|•|\d+\.)\s+/.test(l)) {
+      if (!list) html += "<ul>";
+      list = true;
+      html += `<li>${esc(l.replace(/^(-|•)\s+/, ""))}</li>`;
+      return;
+    }
+    close();
+    const next = (lines[i + 1] || "").trim();
+    if (l.length < 48 && !/[.:;!?]$/.test(l) && /^(-|•)\s+/.test(next)) html += `<h4>${esc(l)}</h4>`;
+    else if (/^\d+\s*training load$/i.test(l)) html += `<p class="muted">${esc(l)}</p>`;
+    else html += `<p>${esc(l)}</p>`;
+  });
+  close();
+  return html || `<p class="muted">No notes for this workout.</p>`;
+}
+
 function parseWorkout(title) {
   const m = /^([A-Za-z]+):\s*(.*)$/.exec(title || "");
   const type = m ? m[1] : "";
@@ -84,7 +150,13 @@ function parseWorkout(title) {
     rest = dm[2];
   }
   const s = SPORT.find(([re]) => re.test(type || rest)) || [null, "mdi:heart-pulse", type || "Workout"];
-  return { icon: s[1], sport: s[2], name: rest || s[2], dur };
+  let minutes = 0;
+  if (dur) {
+    const h = /(\d+)h/.exec(dur);
+    const m = /(\d+)m/.exec(dur);
+    minutes = (h ? +h[1] * 60 : 0) + (m ? +m[1] : 0);
+  }
+  return { icon: s[1], sport: s[2], name: rest || s[2], dur, minutes };
 }
 
 function parseWhen(w) {
@@ -172,8 +244,23 @@ class CalendarTvCard extends HTMLElement {
             <div class="training"></div>
           </div>
         </section>
+      </div>
+      <div class="modal" hidden>
+        <div class="sheet" role="dialog">
+          <button class="close" aria-label="Close">×</button>
+          <div class="sheet-body"></div>
+        </div>
       </div>`;
     this.$ = (sel) => root.querySelector(sel);
+    const modal = this.$(".modal");
+    modal.addEventListener("click", (ev) => {
+      if (ev.target === modal || ev.target.closest(".close")) modal.hidden = true;
+    });
+    root.addEventListener("keydown", (ev) => ev.key === "Escape" && (modal.hidden = true));
+    this.$(".training").addEventListener("click", (ev) => {
+      const el = ev.target.closest(".wo[data-i]");
+      if (el) this._openWorkout(+el.dataset.i);
+    });
     this.$(".legend").innerHTML = this._config.calendars
       .map((c) => `<span class="chip"><i style="background:${esc(c.color)}"></i>${esc(c.name || c.entity)}</span>`)
       .join("");
@@ -335,7 +422,7 @@ class CalendarTvCard extends HTMLElement {
     this._events = results.flat().map((e) => {
       const s = parseWhen(e.start);
       const en = parseWhen(e.end);
-      return { title: e.summary, location: e.location, start: s.date, end: en.date, allDay: s.allDay, cal: e._cal, training: !!cals[e._cal]._training };
+      return { title: e.summary, description: e.description, location: e.location, start: s.date, end: en.date, allDay: s.allDay, cal: e._cal, training: !!cals[e._cal]._training };
     });
     this._renderAgenda();
     this._renderTraining();
@@ -404,30 +491,67 @@ CalendarTvCard.prototype._renderTraining = function () {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const all = this._events.filter((e) => e.training);
+  this._workouts = [];
   let count = 0;
   this.$(".training").innerHTML = Array.from({ length: 7 }, (_, i) => {
     const d0 = new Date(today);
     d0.setDate(d0.getDate() + i);
     const d1 = new Date(d0);
     d1.setDate(d1.getDate() + 1);
-    const ws = all.filter((e) => e.start < d1 && e.end > d0).map((e) => parseWorkout(e.title));
+    const ws = all
+      .filter((e) => e.start < d1 && e.end > d0)
+      .map((e) => {
+        const w = { ...parseWorkout(e.title), ev: e, day: d0 };
+        w.int = intensity(e.title, e.description, w.minutes);
+        w.i = this._workouts.push(w) - 1;
+        return w;
+      });
     count += ws.length;
     const day = i === 0 ? "Today" : d0.toLocaleDateString("en-GB", { weekday: "short" });
     const body = ws.length
       ? ws
           .map(
             (w) => `
-          <div class="wo">
+          <div class="wo" data-i="${w.i}" style="--ic:${LEVELS[w.int.level].color}">
             <ha-icon icon="${w.icon}"></ha-icon>
             <div class="wo-name">${esc(w.name)}</div>
-            ${w.dur ? `<div class="wo-dur">${esc(w.dur)}</div>` : ""}
+            <div class="wo-meta">${w.dur ? `<b>${esc(w.dur)}</b>` : ""}<span>${esc(w.int.label)}</span></div>
+            <div class="wo-level">${[1, 2, 3, 4, 5].map((n) => `<i class="${n <= w.int.level ? "on" : ""}"></i>`).join("")}</div>
           </div>`
           )
           .join("")
       : `<div class="rest">Rest</div>`;
-    return `<div class="tday ${i === 0 ? "today" : ""} ${ws.length ? "" : "off"}"><div class="tday-name">${day}</div>${body}</div>`;
+    const top = ws.reduce((m, w) => Math.max(m, w.int.level), 0);
+    const style = top ? `style="--ic:${LEVELS[top].color}"` : "";
+    return `<div class="tday ${i === 0 ? "today" : ""} ${ws.length ? "" : "off"}" ${style}><div class="tday-name">${day}</div>${body}</div>`;
   }).join("");
   this.$(".training-sum").textContent = count ? `${count} session${count > 1 ? "s" : ""} in 7 days` : "";
+};
+
+CalendarTvCard.prototype._openWorkout = function (i) {
+  const w = this._workouts && this._workouts[i];
+  if (!w) return;
+  const lv = LEVELS[w.int.level];
+  const load = /(\d+)\s*training load/i.exec(w.ev.description || "");
+  const date = w.day.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+  this.$(".sheet-body").innerHTML = `
+    <div class="sheet-head" style="--ic:${lv.color}">
+      <ha-icon icon="${w.icon}"></ha-icon>
+      <div>
+        <div class="sheet-title">${esc(w.name)}</div>
+        <div class="sheet-sub">${esc(date)} · ${esc(w.sport)}</div>
+      </div>
+    </div>
+    <div class="sheet-stats" style="--ic:${lv.color}">
+      <span class="pill">${esc(w.int.label)}</span>
+      ${w.dur ? `<span class="stat"><b>${esc(w.dur)}</b> duration</span>` : ""}
+      ${load ? `<span class="stat"><b>${load[1]}</b> training load</span>` : ""}
+      <span class="stat">Intensity <span class="wo-level big">${[1, 2, 3, 4, 5]
+        .map((n) => `<i class="${n <= w.int.level ? "on" : ""}"></i>`)
+        .join("")}</span></span>
+    </div>
+    <div class="notes">${notesHtml((w.ev.description || "").replace(/\n?\s*\d+\s*training load\s*$/i, ""))}</div>`;
+  this.$(".modal").hidden = false;
 };
 
 const STYLE = `
@@ -516,18 +640,51 @@ const STYLE = `
     font-size: clamp(12px, 0.95vw, 20px); text-transform:uppercase; letter-spacing:0.14em; color:var(--muted); }
   .training-sum { text-transform:none; letter-spacing:0; color:var(--faint); }
   .training { display:grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap:0.6vw; }
-  .tday { border-radius:14px; padding:1.2vh 0.6vw 1.3vh; background:rgba(74,222,128,0.07); border:1px solid rgba(74,222,128,0.16);
+  .tday { --ic:#4ADE80; border-radius:14px; padding:1.2vh 0.6vw 1.3vh;
+    background: color-mix(in srgb, var(--ic) 8%, transparent); border:1px solid color-mix(in srgb, var(--ic) 22%, transparent);
     display:flex; flex-direction:column; align-items:center; text-align:center; gap:0.5vh; min-width:0; }
   .tday.off { background:transparent; border-color:var(--line); }
   .tday.today { border-color:rgba(127,178,255,0.65); box-shadow: inset 0 0 0 1px rgba(127,178,255,0.25); }
   .tday-name { font-size: clamp(11px, 0.85vw, 18px); color:var(--muted); text-transform:uppercase; letter-spacing:0.08em; }
   .tday.today .tday-name { color:var(--accent); font-weight:600; }
-  .wo { display:flex; flex-direction:column; align-items:center; gap:0.3vh; min-width:0; width:100%; }
+  .wo { display:flex; flex-direction:column; align-items:center; gap:0.3vh; min-width:0; width:100%; cursor:pointer; border-radius:10px; }
+  .wo:hover { background: rgba(255,255,255,0.04); }
   .wo + .wo { margin-top:0.6vh; padding-top:0.6vh; border-top:1px solid rgba(255,255,255,0.06); }
-  .wo ha-icon { --mdc-icon-size: clamp(20px, 1.8vw, 40px); color:#4ADE80; }
+  .wo ha-icon { --mdc-icon-size: clamp(20px, 1.8vw, 40px); color:var(--ic); }
   .wo-name { font-size: clamp(11px, 0.85vw, 18px); line-height:1.2; width:100%;
     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-  .wo-dur { font-size: clamp(11px, 0.85vw, 18px); color:#4ADE80; font-weight:600; }
+  .wo-meta { display:flex; flex-wrap:wrap; justify-content:center; gap:0 0.4vw; font-size: clamp(10px, 0.78vw, 17px); color:var(--muted); }
+  .wo-meta b { color:var(--ic); font-weight:600; }
+  .wo-level { display:inline-flex; gap:3px; margin-top:0.3vh; }
+  .wo-level i { width:clamp(5px,0.45vw,10px); height:clamp(5px,0.45vw,10px); border-radius:2px; background:rgba(255,255,255,0.12); }
+  .wo-level i.on { background:var(--ic); }
+  .wo-level.big i { width:12px; height:12px; border-radius:3px; }
+
+  .modal { position:fixed; inset:0; z-index:10; display:flex; align-items:center; justify-content:center;
+    background:rgba(5,7,12,0.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  .modal[hidden] { display:none; }
+  .sheet { position:relative; width:min(760px, 92vw); max-height:86vh; overflow:auto; border-radius:22px; padding:28px 32px 30px;
+    background:#121722; border:1px solid var(--line); box-shadow: 0 30px 80px rgba(0,0,0,0.55); color:var(--fg); }
+  .close { position:absolute; top:14px; right:16px; width:36px; height:36px; border-radius:50%; border:0; cursor:pointer;
+    background:rgba(255,255,255,0.06); color:var(--muted); font-size:22px; line-height:36px; }
+  .close:hover { background:rgba(255,255,255,0.12); color:var(--fg); }
+  .sheet-head { display:flex; align-items:center; gap:16px; padding-right:40px; }
+  .sheet-head ha-icon { --mdc-icon-size:40px; color:var(--ic); padding:10px; border-radius:14px;
+    background: color-mix(in srgb, var(--ic) 14%, transparent); }
+  .sheet-title { font-size:26px; font-weight:600; line-height:1.2; }
+  .sheet-sub { margin-top:4px; color:var(--muted); font-size:15px; }
+  .sheet-stats { display:flex; flex-wrap:wrap; align-items:center; gap:10px 22px; margin:20px 0 6px; padding:14px 0;
+    border-top:1px solid var(--line); border-bottom:1px solid var(--line); font-size:15px; color:var(--muted); }
+  .sheet-stats b { color:var(--fg); font-weight:600; }
+  .pill { color:var(--ic); border:1px solid color-mix(in srgb, var(--ic) 55%, transparent);
+    background: color-mix(in srgb, var(--ic) 12%, transparent); border-radius:999px; padding:4px 12px; font-weight:600; }
+  .notes { font-size:16px; line-height:1.55; color:#D6DBE4; }
+  .notes p { margin:12px 0; }
+  .notes p.muted { color:var(--faint); }
+  .notes h4 { margin:18px 0 6px; font-size:13px; text-transform:uppercase; letter-spacing:0.12em; color:var(--muted); }
+  .notes ul { margin:4px 0 10px; padding-left:20px; }
+  .notes li { margin:3px 0; }
+  .notes li::marker { color:var(--faint); }
   .rest { margin:auto 0; font-size: clamp(11px, 0.85vw, 18px); color:var(--faint); }
   .empty { color:var(--faint); font-size: clamp(13px, 1vw, 22px); padding:0.6vh 1vw 0.8vh; }
 `;
