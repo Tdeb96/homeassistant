@@ -17,22 +17,30 @@
 
 - id: calendar_tv_keep_casting
   alias: Calendar TV - re-cast if dropped
+  description: The Chromecast closes the dashboard after 10-15 min; put it straight back.
   triggers:
+    - trigger: state
+      entity_id: media_player.sony_kd_55xh9505
     - trigger: time_pattern
-      minutes: "/5"
+      minutes: "/2"
   conditions:
     - condition: time
       after: "06:31:00"
       before: "07:14:00"
+    - condition: state
+      entity_id: media_player.living_room_sony_kd_55xh9505_television
+      state: "on"
     - condition: template
       value_template: >
         {{ state_attr('media_player.sony_kd_55xh9505', 'app_name') != 'Home Assistant Lovelace' }}
   actions:
+    - delay: "00:00:03"
     - action: cast.show_lovelace_view
       data:
         entity_id: media_player.sony_kd_55xh9505
         dashboard_path: calendar-tv
         view_path: today
+  mode: single
 
 - id: calendar_tv_off
   alias: Calendar TV - off at 07:15
