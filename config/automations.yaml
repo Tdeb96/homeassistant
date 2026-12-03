@@ -3,6 +3,9 @@
   triggers:
     - trigger: time
       at: "06:30:00"
+  conditions:
+    - condition: time
+      weekday: [mon, tue, wed, thu, fri]
   actions:
     - action: media_player.turn_on
       target:
@@ -27,6 +30,7 @@
     - condition: time
       after: "06:31:00"
       before: "07:14:00"
+      weekday: [mon, tue, wed, thu, fri]
     - condition: state
       entity_id: media_player.living_room_sony_kd_55xh9505_television
       state: "on"
@@ -47,6 +51,9 @@
   triggers:
     - trigger: time
       at: "07:15:00"
+  conditions:
+    - condition: time
+      weekday: [mon, tue, wed, thu, fri]
   actions:
     - action: media_player.turn_off
       target:
