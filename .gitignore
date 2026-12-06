@@ -9,3 +9,4 @@ config/tts/
 config/blueprints/
 acme/
 config/.ha_run.lock
+config/.cache/
