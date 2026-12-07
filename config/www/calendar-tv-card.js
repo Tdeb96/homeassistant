@@ -404,7 +404,8 @@ class CalendarTvCard extends HTMLElement {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
     const end = new Date(start);
-    end.setDate(end.getDate() + this._config.days);
+    // the training strip shows 7 days even when the agenda shows fewer
+    end.setDate(end.getDate() + Math.max(this._config.days, this._config.training ? 7 : 0));
     const q = `start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`;
     const cals = [...this._config.calendars];
     if (this._config.training) cals.push({ entity: this._config.training, _training: true });
@@ -490,7 +491,8 @@ CalendarTvCard.prototype._renderTraining = function () {
   if (!this._config.training) return (wrap.style.display = "none");
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const all = this._events.filter((e) => e.training);
+  // The coach's weekly note ("Coach: week of …") is in the same feed but isn't a session.
+  const all = this._events.filter((e) => e.training && !/^(coach|note)\b/i.test(e.title || ""));
   this._workouts = [];
   let count = 0;
   this.$(".training").innerHTML = Array.from({ length: 7 }, (_, i) => {
