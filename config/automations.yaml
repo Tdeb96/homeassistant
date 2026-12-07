@@ -11,6 +11,12 @@
       target:
         entity_id: media_player.living_room_sony_kd_55xh9505_television  # HomeKit TV entity (power)
     - delay: "00:00:20"
+    # Close any cast app left over (a stuck one shows only the Chromecast background), then cast fresh
+    - action: media_player.turn_off
+      target:
+        entity_id: media_player.sony_kd_55xh9505
+      continue_on_error: true
+    - delay: "00:00:05"
     - action: cast.show_lovelace_view
       data:
         entity_id: media_player.sony_kd_55xh9505 # Google Cast entity
