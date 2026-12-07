@@ -691,6 +691,6 @@ const STYLE = `
   .empty { color:var(--faint); font-size: clamp(13px, 1vw, 22px); padding:0.6vh 1vw 0.8vh; }
 `;
 
-customElements.define("calendar-tv-card", CalendarTvCard);
+if (!customElements.get("calendar-tv-card")) customElements.define("calendar-tv-card", CalendarTvCard);
 window.customCards = window.customCards || [];
 window.customCards.push({ type: "calendar-tv-card", name: "Calendar TV card", description: "Clock, weather and agenda for a TV" });
