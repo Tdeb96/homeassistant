@@ -213,6 +213,7 @@ class CalendarTvCard extends HTMLElement {
     const root = this.shadowRoot || this.attachShadow({ mode: "open" });
     root.innerHTML = `
       <style>${STYLE}</style>
+      <canvas class="neon" aria-hidden="true"></canvas>
       <div class="tv">
         <section class="left">
           <div class="clock"><span class="time"></span></div>
@@ -252,6 +253,7 @@ class CalendarTvCard extends HTMLElement {
         </div>
       </div>`;
     this.$ = (sel) => root.querySelector(sel);
+    if (this._config.backdrop !== false) startBackdrop(this.$(".neon"), this.$(".tv"));
     const modal = this.$(".modal");
     modal.addEventListener("click", (ev) => {
       if (ev.target === modal || ev.target.closest(".close")) modal.hidden = true;
@@ -556,6 +558,17 @@ CalendarTvCard.prototype._openWorkout = function (i) {
   this.$(".modal").hidden = false;
 };
 
+// The neon backdrop shared with Mission Control (/local/backdrop.js): warping grid, Game of Life,
+// creatures — in its TV mode (24 fps, coarse grid, no glow). Turn off with `backdrop: false`.
+const BACKDROP_URL = "/local/backdrop.js?v=2";
+function startBackdrop(canvas, tv) {
+  const go = () => { if (self.NeonBackdrop && self.NeonBackdrop.mount(canvas, { tv: true })) tv.classList.add("neon-on"); };
+  if (self.NeonBackdrop) return go();
+  let s = document.querySelector(`script[data-neon]`);
+  if (!s) { s = document.createElement("script"); s.src = BACKDROP_URL; s.dataset.neon = "1"; document.head.appendChild(s); }
+  s.addEventListener("load", go);
+}
+
 const STYLE = `
   :host { display:block; height:100vh; }
   * { box-sizing:border-box; }
@@ -571,6 +584,11 @@ const STYLE = `
     font-feature-settings: "tnum" 1;
     -webkit-font-smoothing: antialiased;
   }
+  .neon { position:fixed; inset:0; width:100vw; height:100vh; z-index:0; }
+  .tv { position:relative; z-index:1; }
+  /* with the backdrop running: no flat background, darker panels so text stays readable across the room */
+  .tv.neon-on { background: transparent; --panel: rgba(8,11,18,0.82); --line: rgba(255,255,255,0.1); }
+  .tv.neon-on .left { background: radial-gradient(ellipse 75% 60% at 35% 40%, rgba(5,8,14,0.72), rgba(5,8,14,0) 75%); border-radius: 40px; }
   .left { display:flex; flex-direction:column; min-height:0; }
   .clock { line-height:0.9; }
   .time { font-size: clamp(64px, 11.5vw, 260px); font-weight:200; letter-spacing:-0.04em; }
