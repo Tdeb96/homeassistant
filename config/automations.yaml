@@ -64,3 +64,22 @@
     - action: media_player.turn_off
       target:
         entity_id: media_player.living_room_sony_kd_55xh9505_television
+
+- id: calendars_refresh
+  alias: Calendars - refresh feeds
+  description: >-
+    The calendar feeds (Google, intervals.icu training) are otherwise only re-read about once a day, so a
+    moved workout showed on the wrong day. Every 30 minutes, and at 06:25 before the TV dashboard starts.
+  triggers:
+    - trigger: time_pattern
+      minutes: "/30"
+    - trigger: time
+      at: "06:25:00"
+  actions:
+    - action: homeassistant.update_entity
+      target:
+        entity_id:
+          - calendar.training
+          - calendar.google
+          - calendar.thijs_en_iris
+  mode: single
