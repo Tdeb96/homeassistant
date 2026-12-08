@@ -561,7 +561,7 @@ CalendarTvCard.prototype._openWorkout = function (i) {
 // The neon backdrop shared with Mission Control (/local/backdrop.js): warping grid, Game of Life,
 // creatures — in its TV mode (24 fps, coarse grid, no glow). Turn off with `backdrop: false`.
 // absolute, from this module's own URL: on the TV the page runs on the cast receiver's site, not on HA
-const BACKDROP_URL = new URL("/local/backdrop.js?v=5", import.meta.url).href;
+const BACKDROP_URL = new URL("/local/backdrop.js?v=6", import.meta.url).href;
 function startBackdrop(canvas, tv) {
   const go = () => { if (self.NeonBackdrop && self.NeonBackdrop.mount(canvas, { tv: true })) tv.classList.add("neon-on"); };
   if (self.NeonBackdrop) return go();
