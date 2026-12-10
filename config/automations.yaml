@@ -40,11 +40,11 @@
     - condition: state
       entity_id: media_player.living_room_sony_kd_55xh9505_television
       state: "on"
-    # Re-cast when the dashboard isn't showing: another app, nothing, or a stuck Home Assistant cast app that
-    # lost its connection (it then reports no title — the Chromecast drops the session ~15 min after 06:30).
+    # Re-cast when the Home Assistant cast app isn't running. (Not on media_title: the TV often reports no
+    # title even while the dashboard shows fine — that made this loop on 10 Dec.)
     - condition: template
       value_template: >
-        {{ state_attr('media_player.sony_kd_55xh9505', 'media_title') != 'Calendar TV: Today' }}
+        {{ state_attr('media_player.sony_kd_55xh9505', 'app_name') != 'Home Assistant Lovelace' }}
   actions:
     - delay: "00:00:03"
     # close whatever is there first: re-casting into a stuck session fails
